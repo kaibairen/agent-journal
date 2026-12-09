@@ -30,7 +30,12 @@
 | 存储与安全 | 显式列名、参数化 SQL、迁移版本、按查询设计索引。权限检查到来源和目标，不拼接 SQL，不以输入路径作为文件授权。Schema 变更评审备份、历史兼容和恢复流程。 | 迁移/恢复测试、查询计划、负权限用例与人工评审 |
 | 测试与交付 | 固定时钟/时区，模型和渠道失败可注入；确定性流程不依赖真实 Key。修复历史或竞态问题以业务不变量断言，不只断言返回 200。 | 契约样例、事务回归、受影响 E2E；真实渠道另做授权验证 |
 
-未来 TS 工程接入后，应把 strict 类型检查、lint、OpenAPI 与示例校验、迁移/事务回归作为合入门槛；规则例外要写明适用范围、原因和等价保护。当前仓库是静态 Demo 加设计文档，**尚没有 TS 工程或这些 CI 作业**。
+正式版 TS 工程（`apps/local` 本机服务、`apps/web` 客户端、`packages/shared` 共享契约）已落地，合入门槛为：strict 类型检查、lint、单元与 HTTP 集成测试、受影响场景的浏览器回归。规则例外要写明适用范围、原因和等价保护。
+
+- 类型检查：`npm run typecheck`（strict + exactOptionalPropertyTypes，零错误才可交付）。
+- lint：`npm run lint`（strictTypeChecked，零 error）。
+- 单元与集成测试：`npm test`（node:test，覆盖日期/统计领域逻辑与 HTTP 契约，含重启持久化、幂等重放、修订冲突、导入导出恢复）。
+- 启动本机服务：`npm start`（默认数据目录 `~/Library/Application Support/agent-journal`；`--data-dir` 与 `--port` 可覆盖）。首次打开用终端打印的一次性引导地址。
 
 - 端到端回归：`node tests/workbench.e2e.mjs`（自启动静态服务与无头 Chrome，可用 `CHROME_BIN` 指定浏览器路径）。手工核对：仓库根目录运行 `python3 -m http.server 8321 --bind 127.0.0.1`，打开 `/demo/workbench/`。仅做 JS 语法检查可用 `node --check demo/workbench/workbench.js && node --check demo/workbench/workbench-views.js`；这不能代替交互验证。
 - 按风险选用例：改视图，检查当前／周／月切换、项目与执行者筛选、空白日新建和窄屏；改状态，检查个人完成与智能体验收不能串用，刷新后结果保留；改调度或存储，补重复投递、过期操作或中断恢复用例。

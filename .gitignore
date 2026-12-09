@@ -5,3 +5,10 @@
 # Project-local development cache (downloads, Multica snapshot, browser profiles).
 /tmp/
 /temp/
+
+# Dependencies and local service data
+/node_modules/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm

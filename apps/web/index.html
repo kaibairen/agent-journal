@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>日程手记 · 个人工作台</title>
+  <link rel="stylesheet" href="workbench.css">
+</head>
+<body>
+<div id="boot" class="bootscreen">
+  <div class="bootcard">
+    <div class="brand"><i aria-hidden="true"></i>日程手记</div>
+    <h1>正在连接本机服务…</h1>
+    <p>请稍候。</p>
+  </div>
+</div>
+<div class="app" id="app" hidden>
+  <aside id="sidebar">
+    <div class="brand"><i aria-hidden="true"></i>日程手记</div>
+    <div class="mobileselects">
+      <select id="mobile-view" aria-label="切换时间视图"></select>
+      <select id="mobile-goal" aria-label="切换项目筛选"></select>
+    </div>
+    <nav id="nav" aria-label="项目筛选"></nav>
+    <div class="navsect">项目<button class="ghost-add" data-action="goal-add" aria-label="新建项目">＋</button></div>
+    <div id="goalnav"></div>
+    <div class="sidefoot"><span id="clock"></span><span>本机数据</span></div>
+  </aside>
+  <main id="main">
+    <div id="toolbar"></div>
+    <div id="content"></div>
+    <div class="fine">本地优先个人工作台 · 数据保存在这台电脑上 · 智能体任务在 M0 仅登记排期</div>
+  </main>
+  <aside id="detail" hidden></aside>
+</div>
+<dialog id="editor" aria-labelledby="dialog-title">
+  <form id="form" method="dialog">
+    <div class="dhead"><h2 id="dialog-title"></h2><button type="button" data-action="close" aria-label="关闭">×</button></div>
+    <div id="fields"></div>
+    <div class="foot" id="dialog-actions"></div>
+  </form>
+</dialog>
+<div id="notice" role="status"></div>
+<script type="module" src="main.ts"></script>
+</body>
+</html>
