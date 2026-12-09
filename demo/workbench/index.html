@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>日程手记 · 个人工作台</title><link rel="stylesheet" href="workbench.css"></head>
+<body>
+<div class="app">
+  <aside id="sidebar">
+    <div class="brand"><i aria-hidden="true"></i>日程手记</div>
+    <select id="mobile-nav" aria-label="切换视图或项目"></select>
+    <nav id="nav" aria-label="工作台导航"></nav>
+    <div class="navsect">项目<button class="ghost-add" data-action="goal-add" aria-label="新建项目">＋</button></div>
+    <div id="goalnav"></div>
+    <div class="sidefoot"><span id="clock"></span><button data-action="reset" class="resetlink">重置演示</button></div>
+  </aside>
+  <main id="main">
+    <div id="toolbar"></div>
+    <div id="content"></div>
+    <div class="fine">前端交互演示 · 示例日期 2026-12-08 · 每 5 秒推进 1 个演示分钟 · 数据仅存此浏览器</div>
+  </main>
+  <aside id="detail" hidden></aside>
+</div>
+<dialog id="editor" aria-labelledby="dialog-title"><form id="form"><div class="dhead"><h2 id="dialog-title"></h2><button type="button" data-action="close" aria-label="关闭">×</button></div><div id="fields"></div><div class="foot" id="dialog-actions"></div></form></dialog>
+<div id="notice" role="status"></div>
+<script src="workbench-views.js"></script><script src="workbench.js"></script>
+</body></html>

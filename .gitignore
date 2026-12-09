@@ -1,4 +1,7 @@
 .DS_Store
 .env
 .env.*
-/preview-*.png
+
+# Project-local development cache (downloads, Multica snapshot, browser profiles).
+/tmp/
+/temp/
