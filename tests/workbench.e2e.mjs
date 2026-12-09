@@ -73,6 +73,33 @@ try {
   await click('.week-list-head button');
   assert(await js("document.querySelectorAll('.week-entry').length>1"));
 
+  // 同一项个人待办从今天移到明天；完成和恢复不产生验收手记。
+  await period('today');
+  await owner('me');
+  await click('[data-navgoal=g3]');
+  const beforeNotes = await js('S.records.length');
+  await click('[data-action=new]');
+  assert(await js("$('#f-executor').value==='me' && $('#f-date').value===DEMO && $('#f-goal').value==='g3' && $('#agent-fields').hidden"));
+  await js("$('#f-title').value='打电话核实报价'; $('#f-time').value='10:00'");
+  await click('[data-action=save-new]');
+  const personalId = await js("S.tasks.find(t=>t.title==='打电话核实报价').id");
+  const row = `[data-row="${personalId}"]`;
+  await click(`${row} .tasklink`);
+  await click('[data-action=postpone]');
+  assert.equal(await js(`document.querySelector(${JSON.stringify(row)})===null`), true);
+  await period('week');
+  await click('.week-date[data-date="2026-12-09"]');
+  assert.equal(await js(`document.querySelectorAll(${JSON.stringify(row)}).length`), 1);
+  await click(`${row} .tick`);
+  assert.equal(await js(`document.querySelector(${JSON.stringify(row + ' .tick')}).getAttribute('aria-label')`), '恢复：打电话核实报价');
+  await period('month');
+  await click('[data-action=day-open][data-date="2026-12-09"]');
+  await click(`${row} .tick`);
+  assert.equal(await js(`document.querySelector(${JSON.stringify(row + ' .tick')}).getAttribute('aria-label')`), '完成：打电话核实报价');
+  assert.equal(await js('S.records.length'), beforeNotes);
+  await click('[data-navpage=schedule]');
+  await period('week');
+
   // 执行者 + 项目筛选跨视图保留；月历选中日期新建委托
   await owner('agent');
   assert(await js("!!document.querySelector('[data-row=t6]') && !document.querySelector('[data-row=t2]')"));
@@ -101,7 +128,7 @@ try {
   }
   await shot('schedule-month-mobile.png');
   ws.close();
-  console.log('PASS: 当前时间线、周概览与单日聚焦、筛选跨视图保留、按日期新建委托、验收链路、移动端边界');
+  console.log('PASS: 当前时间线、个人创建/延期/完成/恢复、周概览与单日聚焦、筛选跨视图保留、按日期新建委托、验收链路、移动端边界');
 } finally {
   chrome.kill();
   server.kill();

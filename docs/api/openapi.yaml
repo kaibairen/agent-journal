@@ -1,0 +1,2676 @@
+openapi: 3.1.0
+info:
+  title: 日程手记 · 本机服务
+  version: 1.0.0-design.2
+  description: 拟定契约，尚未部署。服务端口由本机配对公布；示例 ID 不代表权限。
+servers:
+- url: /v1
+paths:
+  /capabilities:
+    get:
+      operationId: listCapabilities
+      summary: 按当前授权列出可用能力
+      security:
+      - OwnerSession: []
+      - ConnectorToken: []
+      responses:
+        '200':
+          description: 按当前授权列出可用能力
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Capabilities'
+        default:
+          $ref: '#/components/responses/Failure'
+  /goals:
+    get:
+      operationId: listGoals
+      summary: 列出项目
+      security:
+      - OwnerSession: []
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 列出项目
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Goals'
+        default:
+          $ref: '#/components/responses/Failure'
+    post:
+      operationId: createGoal
+      summary: 创建项目
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                color:
+                  type: string
+                  minLength: 1
+              additionalProperties: false
+      responses:
+        '201':
+          description: 创建项目
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Goal'
+        default:
+          $ref: '#/components/responses/Failure'
+  /goals/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    patch:
+      operationId: editGoal
+      summary: 修改名称、颜色或归档状态
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - expected_revision
+              properties:
+                expected_revision:
+                  type: integer
+                  minimum: 1
+                name:
+                  type: string
+                  minLength: 1
+                color:
+                  type: string
+                  minLength: 1
+                archived:
+                  type: boolean
+              additionalProperties: false
+              minProperties: 2
+      responses:
+        '200':
+          description: 修改名称、颜色或归档状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Goal'
+        default:
+          $ref: '#/components/responses/Failure'
+  /agenda:
+    get:
+      operationId: readAgenda
+      summary: 按本地日期读取日程（最多 31 天，含首日不含末日）
+      description: 任务按当前计划日及执行者筛选；手记按发生日与项目筛选，不按执行者隐藏，不进入安排计数。
+      security:
+      - OwnerSession: []
+      parameters:
+      - name: from
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: until
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: timezone
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - name: executor
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - me
+          - agent
+      - name: goal_id
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+        description: 不传为全部，保留值 ~daily 表示无项目。
+      responses:
+        '200':
+          description: 按本地日期读取日程（最多 31 天，含首日不含末日）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Agenda'
+        default:
+          $ref: '#/components/responses/Failure'
+  /tasks:
+    get:
+      operationId: listTasks
+      summary: 分页查询任务，含待安排入口
+      security:
+      - OwnerSession: []
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      - name: unscheduled
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: executor
+        in: query
+        schema: {type: string, enum: [me, agent]}
+      - name: status
+        in: query
+        schema: {type: string, enum: [open, done]}
+      - name: planned_before
+        in: query
+        description: 严格早于指定本地计划日，不含待安排。与 unscheduled=true 同传返回 422。
+        schema: {type: string, format: date}
+      - name: goal_id
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: 分页查询任务，含待安排入口
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tasks'
+        default:
+          $ref: '#/components/responses/Failure'
+    post:
+      operationId: createTask
+      summary: 创建个人任务或附草案工作单的委托
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - title
+              - goal_id
+              - executor
+              - planned_for
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                goal_id:
+                  anyOf:
+                  - type: string
+                    minLength: 1
+                  - type: 'null'
+                executor:
+                  type: string
+                  enum:
+                  - me
+                  - agent
+                planned_for:
+                  anyOf:
+                  - type: string
+                    format: date
+                  - type: 'null'
+                local_time:
+                  anyOf:
+                  - type: string
+                    pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                  - type: 'null'
+              additionalProperties: false
+            examples:
+              personalBacklog:
+                value: {title: 打电话核实报价, goal_id: g_quote, executor: me, planned_for: null}
+              saturday:
+                value:
+                  title: 修复 CSV 空表导出
+                  goal_id: g_export
+                  executor: agent
+                  planned_for: '2026-12-12'
+                  local_time: null
+      responses:
+        '201':
+          description: 创建个人任务或附草案工作单的委托
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        default:
+          $ref: '#/components/responses/Failure'
+  /tasks/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getTask
+      summary: 读取一项任务
+      description: 连接器须 task.list 且目标在 grant 内。
+      security:
+      - OwnerSession: []
+      - ConnectorToken: []
+      responses:
+        '200':
+          description: 读取一项任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        default:
+          $ref: '#/components/responses/Failure'
+    patch:
+      operationId: editTask
+      summary: 修改个人任务内容或计划，不允许写完成态
+      description: 只改传入字段；首次排期保存原计划日，以后改期不覆盖它。显式清空日期同时清空钟点。旧修订返回 409。
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - expected_revision
+              properties:
+                expected_revision:
+                  type: integer
+                  minimum: 1
+                title:
+                  type: string
+                  minLength: 1
+                goal_id:
+                  anyOf:
+                  - type: string
+                    minLength: 1
+                  - type: 'null'
+                planned_for:
+                  anyOf:
+                  - type: string
+                    format: date
+                  - type: 'null'
+                local_time:
+                  anyOf:
+                  - type: string
+                    pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                  - type: 'null'
+              additionalProperties: false
+              minProperties: 2
+            examples:
+              firstSchedule:
+                value: {expected_revision: 1, planned_for: '2026-12-13', local_time: '10:00'}
+              postpone:
+                value: {expected_revision: 2, planned_for: '2026-12-14'}
+      responses:
+        '200':
+          description: 修改个人任务内容或计划，不允许写完成态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        default:
+          $ref: '#/components/responses/Failure'
+  /tasks/{id}/decision:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: decideTask
+      summary: 完成或重新打开本人任务
+      description: complete 记录实际完成时刻；reopen 清空当前完成时刻但保留历史。两者都不创建工作单或手记。对智能体任务返回 409。
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - expected_revision
+              - decision
+              properties:
+                expected_revision:
+                  type: integer
+                  minimum: 1
+                decision:
+                  type: string
+                  enum:
+                  - complete
+                  - reopen
+              additionalProperties: false
+            examples:
+              complete:
+                value: {expected_revision: 3, decision: complete}
+              reopen:
+                value: {expected_revision: 4, decision: reopen}
+      responses:
+        '200':
+          description: 完成或重新打开本人任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        default:
+          $ref: '#/components/responses/Failure'
+  /records:
+    post:
+      operationId: createRecord
+      summary: 补记事实，返回保存去向
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - goal_id
+              - text
+              - occurred_on
+              properties:
+                goal_id:
+                  anyOf:
+                  - type: string
+                    minLength: 1
+                  - type: 'null'
+                text:
+                  type: string
+                  minLength: 1
+                occurred_on:
+                  type: string
+                  format: date
+              additionalProperties: false
+      responses:
+        '201':
+          description: 补记事实，返回保存去向
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Record'
+        default:
+          $ref: '#/components/responses/Failure'
+    get:
+      operationId: listRecords
+      summary: 按项目与发生日期列出手记
+      security:
+      - OwnerSession: []
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      - name: goal_id
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: until
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      responses:
+        '200':
+          description: 按项目与发生日期列出手记
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Records'
+        default:
+          $ref: '#/components/responses/Failure'
+  /records/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getRecord
+      summary: 读取记录
+      description: 连接器须 record.list 且目标在 grant 内。
+      security:
+      - OwnerSession: []
+      - ConnectorToken: []
+      responses:
+        '200':
+          description: 读取记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Record'
+        default:
+          $ref: '#/components/responses/Failure'
+  /work-orders/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getWorkOrder
+      summary: 读取工作单进展与当前成果
+      description: 本人或获该目标及 work.read 授权的连接器；非本人不返回未授权材料引用。
+      security:
+      - OwnerSession: []
+      - ConnectorToken: []
+      responses:
+        '200':
+          description: 读取工作单进展与当前成果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrder'
+        default:
+          $ref: '#/components/responses/Failure'
+  /work-orders/{id}/schedule:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: scheduleWork
+      summary: 本人批准计划或在开工前替换排期
+      description: 新计划版本递增；同时更新关联 Task 的计划日/修订。已运行返回 409。
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - plan_version
+              - scheduled_at
+              - timezone
+              - template
+              - execution_location
+              - input_refs
+              - allowed_tools
+              - acceptance
+              - max_seconds
+              - max_model_calls
+              - cost_limit
+              - late_window_seconds
+              properties:
+                plan_version:
+                  type: integer
+                  minimum: 1
+                scheduled_at:
+                  type: string
+                  format: date-time
+                timezone:
+                  type: string
+                  minLength: 1
+                template:
+                  type: string
+                  enum:
+                  - development
+                  - office
+                execution_location:
+                  const: local
+                input_refs:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                  minItems: 1
+                allowed_tools:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                acceptance:
+                  type: string
+                  minLength: 1
+                max_seconds:
+                  type: integer
+                  minimum: 1
+                max_model_calls:
+                  type: integer
+                  minimum: 1
+                cost_limit:
+                  type: object
+                  required:
+                  - currency
+                  - minor_units
+                  properties:
+                    currency:
+                      type: string
+                      pattern: ^[A-Z]{3}$
+                    minor_units:
+                      type: integer
+                      minimum: 0
+                  additionalProperties: false
+                late_window_seconds:
+                  type: integer
+                  minimum: 0
+              additionalProperties: false
+            examples:
+              schedule:
+                value:
+                  plan_version: 1
+                  scheduled_at: '2026-12-12T09:00:00+08:00'
+                  timezone: Asia/Shanghai
+                  template: development
+                  execution_location: local
+                  input_refs:
+                  - workspace:export@base1
+                  allowed_tools:
+                  - workspace.edit
+                  - check.export
+                  acceptance: 空表仍输出表头，附回归结果
+                  max_seconds: 900
+                  max_model_calls: 3
+                  cost_limit:
+                    currency: CNY
+                    minor_units: 500
+                  late_window_seconds: 0
+      responses:
+        '200':
+          description: 本人批准计划或在开工前替换排期
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrder'
+        default:
+          $ref: '#/components/responses/Failure'
+  /work-orders/{id}/deliveries:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: deliver
+      summary: 上交本次尝试的产物与证据
+      description: 票据只能交付同一 order、attempt 与 plan_version。
+      security:
+      - AttemptToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - attempt_id
+              - plan_version
+              - summary
+              - artifacts
+              - evidence
+              properties:
+                attempt_id:
+                  type: string
+                  minLength: 1
+                plan_version:
+                  type: integer
+                  minimum: 1
+                summary:
+                  type: string
+                  minLength: 1
+                artifacts:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Artifact'
+                  minItems: 1
+                evidence:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Evidence'
+                  minItems: 1
+              additionalProperties: false
+            examples:
+              development:
+                value:
+                  attempt_id: att_1
+                  plan_version: 2
+                  summary: 空表保留列名
+                  artifacts:
+                  - ref: artifact:patch1
+                    label: 基于 base1 的 diff
+                    sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                  evidence:
+                  - criterion: 空表输出表头
+                    result: passed
+                    detail: 空表回归通过
+                    source_refs:
+                    - check:empty1
+              office:
+                value:
+                  attempt_id: att_report
+                  plan_version: 2
+                  summary: 三份纪要已整理；预算数字待核实
+                  artifacts:
+                  - ref: artifact:report1
+                    label: 周报草稿
+                    sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+                  evidence:
+                  - criterion: 每项进展附出处
+                    result: passed
+                    detail: 完成事项引自纪要第 2 段
+                    source_refs:
+                    - material:m1#p2
+                  - criterion: 预算数字有来源
+                    result: unverified
+                    detail: 原纪要未提供金额，未填数字
+                    source_refs: []
+      responses:
+        '201':
+          description: 上交本次尝试的产物与证据
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delivery'
+        default:
+          $ref: '#/components/responses/Failure'
+  /deliveries/{id}/decision:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: decideDelivery
+      summary: 本人接受或退回指定版本
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - expected_revision
+              - delivery_version
+              - decision
+              properties:
+                expected_revision:
+                  type: integer
+                  minimum: 1
+                delivery_version:
+                  type: integer
+                  minimum: 1
+                decision:
+                  type: string
+                  enum:
+                  - accept
+                  - reject
+                reason:
+                  type: string
+                  minLength: 1
+              additionalProperties: false
+            examples:
+              accept:
+                value:
+                  delivery_version: 1
+                  expected_revision: 2
+                  decision: accept
+      responses:
+        '200':
+          description: 本人接受或退回指定版本
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionReceipt'
+              examples:
+                accepted:
+                  value:
+                    task_id: tsk_12
+                    task_revision: 3
+                    order_status: accepted
+                    record_id: rec_accept1
+        default:
+          $ref: '#/components/responses/Failure'
+  /events:
+    post:
+      operationId: receiveEvent
+      summary: 结构化收件，非业务成功
+      description: events:write，source 与配对来源一致；按 source+id 去重。按类型再次校验 data。
+      security:
+      - ConnectorToken: []
+      requestBody:
+        required: true
+        content:
+          application/cloudevents+json:
+            schema:
+              type: object
+              required:
+              - specversion
+              - type
+              - source
+              - id
+              - data
+              properties:
+                specversion:
+                  const: '1.0'
+                type:
+                  type: string
+                  minLength: 1
+                source:
+                  type: string
+                  minLength: 1
+                id:
+                  type: string
+                  minLength: 1
+                time:
+                  type: string
+                  format: date-time
+                data:
+                  type: object
+              allOf:
+              - if:
+                  properties:
+                    type:
+                      const: interview.result.v1
+                then:
+                  properties:
+                    data:
+                      type: object
+                      required:
+                      - interview_id
+                      - company
+                      - round
+                      - outcome
+                      - occurred_on
+                      properties:
+                        interview_id:
+                          type: string
+                          minLength: 1
+                        company:
+                          type: string
+                          minLength: 1
+                        round:
+                          type: integer
+                          minimum: 1
+                        outcome:
+                          type: string
+                          enum:
+                          - passed
+                          - failed
+                          - pending
+                        occurred_on:
+                          type: string
+                          format: date
+            examples:
+              interview:
+                value:
+                  specversion: '1.0'
+                  type: interview.result.v1
+                  source: urn:local:interviews
+                  id: interview-884-result-1
+                  time: '2026-12-08T18:30:00+08:00'
+                  data:
+                    interview_id: '884'
+                    company: 北辰科技
+                    round: 1
+                    outcome: passed
+                    occurred_on: '2026-12-08'
+      responses:
+        '202':
+          description: 结构化收件，非业务成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunReceipt'
+              examples:
+                queued:
+                  value:
+                    run_id: run_042
+                    status: queued
+                    status_url: /v1/runs/run_042
+        '200':
+          description: 原请求已结束，返回同一运行的回执。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunReceipt'
+        default:
+          $ref: '#/components/responses/Failure'
+  /intents:
+    post:
+      operationId: submitIntent
+      summary: 提交自由文本预览
+      description: 连接器须 intents:write；不能授予自己批准能力。
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      - ConnectorToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - text
+              - context
+              - mode
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                context:
+                  type: object
+                  required:
+                  - view
+                  - goal_id
+                  - date
+                  - timezone
+                  properties:
+                    view:
+                      type: string
+                      minLength: 1
+                    goal_id:
+                      anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: 'null'
+                    date:
+                      anyOf:
+                      - type: string
+                        format: date
+                      - type: 'null'
+                    timezone:
+                      type: string
+                      minLength: 1
+                  additionalProperties: false
+                mode:
+                  const: preview
+              additionalProperties: false
+      responses:
+        '202':
+          description: 提交自由文本预览
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunReceipt'
+        '200':
+          description: 原请求已结束，返回同一运行的回执。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunReceipt'
+        default:
+          $ref: '#/components/responses/Failure'
+  /runs/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getRun
+      summary: 查看运行或本人待批计划
+      description: 连接器仅 runs:read:self，响应裁剪到本来源结果；未授权正文不返回。
+      security:
+      - OwnerSession: []
+      - ConnectorToken: []
+      responses:
+        '200':
+          description: 查看运行或本人待批计划
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+              examples:
+                committed:
+                  value:
+                    run_id: run_042
+                    status: succeeded
+                    rule_id: r_pass
+                    results:
+                    - action: record.create
+                      id: rec_031
+                      goal_id: g_job
+                      occurred_on: '2026-12-08'
+                      href: /v1/records/rec_031
+                    - action: task.create
+                      id: tsk_052
+                      goal_id: g_job
+                      planned_for: null
+                      related_record_id: rec_031
+                      href: /v1/tasks/tsk_052
+        default:
+          $ref: '#/components/responses/Failure'
+  /runs/{id}/decision:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: decideRun
+      summary: 批准或拒绝计划
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - plan_version
+              - decision
+              properties:
+                plan_version:
+                  type: integer
+                  minimum: 1
+                decision:
+                  type: string
+                  enum:
+                  - approve
+                  - reject
+              additionalProperties: false
+      responses:
+        '200':
+          description: 批准或拒绝计划
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        default:
+          $ref: '#/components/responses/Failure'
+  /runs/{id}/input:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: clarifyRun
+      summary: 补充信息，生成新计划版本
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - plan_version
+              - text
+              properties:
+                plan_version:
+                  type: integer
+                  minimum: 1
+                text:
+                  type: string
+                  minLength: 1
+              additionalProperties: false
+      responses:
+        '200':
+          description: 补充信息，生成新计划版本
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        default:
+          $ref: '#/components/responses/Failure'
+  /runs/{id}/undo:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: undoRun
+      summary: 按提交回执尝试补偿已提交动作
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - plan_version
+              properties:
+                plan_version:
+                  type: integer
+                  minimum: 1
+              additionalProperties: false
+      responses:
+        '200':
+          description: 按提交回执尝试补偿已提交动作
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        default:
+          $ref: '#/components/responses/Failure'
+  /changes:
+    get:
+      operationId: readChanges
+      summary: 授权范围内的增量变更
+      description: changes:read；返回可续读的 next_cursor，至少一次。过期 410。
+      security:
+      - OwnerSession: []
+      - ConnectorToken: []
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 授权范围内的增量变更
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangePage'
+        default:
+          $ref: '#/components/responses/Failure'
+  /snapshot:
+    get:
+      operationId: readSnapshot
+      summary: 固定水位的授权快照分页
+      description: 须具备对应实体读取权限；最后一页给出 changes_cursor。仅具收件权不能调用。
+      security:
+      - OwnerSession: []
+      - ConnectorToken: []
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 固定水位的授权快照分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Snapshot'
+        default:
+          $ref: '#/components/responses/Failure'
+  /reviews:
+    get:
+      operationId: findPeriodReview
+      summary: 按周期取回已保存的周结或月结，无需知道回顾 ID
+      description: 只读，不创建对象、不调用模型。按 period、周期首日和 IANA 时区精确匹配；周一为周首，月初为月首。起点不合法返回 422。
+      security:
+      - OwnerSession: []
+      parameters:
+      - {name: period, in: query, required: true, schema: {type: string, enum: [week, month]}}
+      - {name: start, in: query, required: true, schema: {type: string, format: date}}
+      - {name: timezone, in: query, required: true, schema: {type: string, minLength: 1}}
+      responses:
+        '200':
+          description: 该周期的同一回顾，含当前草稿及手写定稿
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Review'}
+              example: {id: rev_week, period: week, start: '2026-12-14', timezone: Asia/Shanghai, revision: 2, original_count: 0, done_by_period_end: 0, completed_in_period: 1, draft: null, final_text: 核实了上周遗留的报价。, source_ids: [tsk_call]}
+        '404':
+          description: 该周期尚未创建回顾；显示空态，不自动生成草稿
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+        default:
+          $ref: '#/components/responses/Failure'
+    post:
+      operationId: draftReview
+      summary: 按周期取得统计并创建回顾，按需生成草稿
+      description: 周期首日和时区与 GET 相同。manual 只使用本地统计；已有回顾时原样返回。仅显式选择 draft 才请求生成新版草稿，保持同一回顾 ID，不覆盖手写定稿。
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - period
+              - start
+              - timezone
+              properties:
+                period:
+                  type: string
+                  enum:
+                  - week
+                  - month
+                start:
+                  type: string
+                  format: date
+                timezone:
+                  type: string
+                  minLength: 1
+                mode:
+                  type: string
+                  enum: [manual, draft]
+                  default: manual
+              additionalProperties: false
+            examples:
+              manualWeek:
+                value: {period: week, start: '2026-12-14', timezone: Asia/Shanghai, mode: manual}
+      responses:
+        '200':
+          description: 复用该周期的已有回顾，或在其中产生新草稿版本
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Review'}
+        '201':
+          description: 返回回顾、统计与修订号；manual 不生成模型草稿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        default:
+          $ref: '#/components/responses/Failure'
+  /reviews/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getReview
+      summary: 读取周期统计、来源与定稿
+      security:
+      - OwnerSession: []
+      responses:
+        '200':
+          description: 读取周期统计、来源与定稿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        default:
+          $ref: '#/components/responses/Failure'
+    patch:
+      operationId: finalizeReview
+      summary: 本人保存手写定稿
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - expected_revision
+              - final_text
+              properties:
+                expected_revision:
+                  type: integer
+                  minimum: 1
+                final_text:
+                  type: string
+                  minLength: 1
+              additionalProperties: false
+      responses:
+        '200':
+          description: 本人保存手写定稿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        default:
+          $ref: '#/components/responses/Failure'
+  /model-connections:
+    post:
+      operationId: configureModel
+      summary: 在凭据库登记连接；不回显 Key
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - base_url
+              - model_id
+              - api_key
+              properties:
+                base_url:
+                  type: string
+                  format: uri
+                model_id:
+                  type: string
+                  minLength: 1
+                api_key:
+                  type: string
+                  minLength: 1
+                  writeOnly: true
+              additionalProperties: false
+      responses:
+        '201':
+          description: 在凭据库登记连接；不回显 Key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelConnection'
+        default:
+          $ref: '#/components/responses/Failure'
+    get:
+      operationId: listModels
+      summary: 读取脱敏连接状态
+      security:
+      - OwnerSession: []
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 读取脱敏连接状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelConnections'
+        default:
+          $ref: '#/components/responses/Failure'
+  /model-connections/{id}/test:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: testModel
+      summary: 本人发起一次受限连接检查
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - expected_revision
+              properties:
+                expected_revision:
+                  type: integer
+                  minimum: 1
+              additionalProperties: false
+      responses:
+        '200':
+          description: 本人发起一次受限连接检查
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionCheck'
+        default:
+          $ref: '#/components/responses/Failure'
+  /connectors:
+    post:
+      operationId: pairConnector
+      summary: 本人配对来源并限定动作/项目
+      description: 令牌只展示一次，不存明文。响应丢失时相同 key 返回 409 token_already_issued，经本人撤销后重新配对。
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - source
+              - actions
+              - goal_ids
+              properties:
+                source:
+                  type: string
+                  minLength: 1
+                actions:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                  minItems: 1
+                goal_ids:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+              additionalProperties: false
+      responses:
+        '201':
+          description: 本人配对来源并限定动作/项目
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pairing'
+        default:
+          $ref: '#/components/responses/Failure'
+  /connectors/{id}/revoke:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: revokeConnector
+      summary: 撤销来源授权及未执行特权动作
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - expected_revision
+              properties:
+                expected_revision:
+                  type: integer
+                  minimum: 1
+              additionalProperties: false
+      responses:
+        '200':
+          description: 撤销来源授权及未执行特权动作
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Revocation'
+        default:
+          $ref: '#/components/responses/Failure'
+  /rules:
+    post:
+      operationId: createRule
+      summary: 配置受限模板规则，启用即明确授权
+      description: 仅注册字段可供匹配；无匹配忽略，重叠暂停。启用前 UI 预演命中及将写入的动作。
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - connector_id
+              - event_type
+              - conditions
+              - goal_id
+              - template
+              - enabled
+              properties:
+                connector_id:
+                  type: string
+                  minLength: 1
+                event_type:
+                  type: string
+                  minLength: 1
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                    - field
+                    - equals
+                    properties:
+                      field:
+                        type: string
+                        minLength: 1
+                      equals:
+                        type:
+                        - string
+                        - integer
+                        - boolean
+                    additionalProperties: false
+                goal_id:
+                  type: string
+                  minLength: 1
+                template:
+                  type: string
+                  enum:
+                  - interview_pass_record_and_task
+                enabled:
+                  type: boolean
+              additionalProperties: false
+      responses:
+        '201':
+          description: 配置受限模板规则，启用即明确授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventRule'
+        default:
+          $ref: '#/components/responses/Failure'
+  /rules/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    patch:
+      operationId: enableRule
+      summary: 启用或停用当前规则版本
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - expected_revision
+              - enabled
+              properties:
+                expected_revision:
+                  type: integer
+                  minimum: 1
+                enabled:
+                  type: boolean
+              additionalProperties: false
+      responses:
+        '200':
+          description: 启用或停用当前规则版本
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventRule'
+        default:
+          $ref: '#/components/responses/Failure'
+  /imports:
+    post:
+      operationId: previewImport
+      summary: 预览用户在本机选择的副本，尚不写入领域表
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - source_ref
+              - format
+              properties:
+                source_ref:
+                  type: string
+                  minLength: 1
+                format:
+                  type: string
+                  enum:
+                  - daily-todo-v3
+                  - fieldwork-demo-v4
+                  - journal-backup-v1
+              additionalProperties: false
+      responses:
+        '201':
+          description: 预览用户在本机选择的副本，尚不写入领域表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportPreview'
+        default:
+          $ref: '#/components/responses/Failure'
+  /imports/{id}/apply:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: applyImport
+      summary: 仅导入本人核对过的条目
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - expected_revision
+              - fingerprint
+              - selected_refs
+              properties:
+                expected_revision:
+                  type: integer
+                  minimum: 1
+                fingerprint:
+                  type: string
+                  minLength: 1
+                selected_refs:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+              additionalProperties: false
+      responses:
+        '200':
+          description: 仅导入本人核对过的条目
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportReceipt'
+        default:
+          $ref: '#/components/responses/Failure'
+  /exports:
+    post:
+      operationId: exportJournal
+      summary: 创建一致性本机备份，不含凭据或运行授权
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - format
+              properties:
+                format:
+                  const: journal-backup-v1
+              additionalProperties: false
+      responses:
+        '201':
+          description: 创建一致性本机备份，不含凭据或运行授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Backup'
+        default:
+          $ref: '#/components/responses/Failure'
+components:
+  securitySchemes:
+    OwnerSession:
+      type: apiKey
+      in: cookie
+      name: journal_session
+    CsrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+    ConnectorToken:
+      type: http
+      scheme: bearer
+      description: 绑定来源、动作与目标范围。
+    AttemptToken:
+      type: http
+      scheme: bearer
+      description: 仅本次工作单尝试。
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    Key:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+      description: 同一操作重试沿用同一键。
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+        minLength: 1
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+  responses:
+    Failure:
+      description: 错误体及 HTTP 状态按联调说明；429 携带 Retry-After。
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            minimum: 0
+          description: 限流时距可重试的秒数。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: version_conflict
+              message: 委托已开工，请重新读取工作单。
+              retryable: false
+            request_id: req_18
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required:
+      - error
+      - request_id
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          - retryable
+          properties:
+            code:
+              type: string
+              minLength: 1
+            message:
+              type: string
+              minLength: 1
+            retryable:
+              type: boolean
+          additionalProperties: false
+        request_id:
+          type: string
+          minLength: 1
+    Goal:
+      type: object
+      required:
+      - id
+      - name
+      - color
+      - archived
+      - revision
+      properties:
+        id:
+          type: string
+          minLength: 1
+        name:
+          type: string
+          minLength: 1
+        color:
+          type: string
+          minLength: 1
+        archived:
+          type: boolean
+        revision:
+          type: integer
+          minimum: 1
+    Task:
+      type: object
+      required:
+      - id
+      - title
+      - goal_id
+      - executor
+      - planned_for
+      - local_time
+      - original_planned_for
+      - completed_at
+      - status
+      - revision
+      - work_order_id
+      - related_record_id
+      properties:
+        id:
+          type: string
+          minLength: 1
+        title:
+          type: string
+          minLength: 1
+        goal_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        executor:
+          type: string
+          enum:
+          - me
+          - agent
+        planned_for:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+        local_time:
+          anyOf:
+          - type: string
+            pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+          - type: 'null'
+        original_planned_for:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+        completed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        status:
+          type: string
+          enum:
+          - open
+          - done
+        revision:
+          type: integer
+          minimum: 1
+        work_order_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        related_record_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+    Record:
+      type: object
+      required:
+      - id
+      - goal_id
+      - text
+      - occurred_on
+      - created_at
+      - task_id
+      - revision
+      properties:
+        id:
+          type: string
+          minLength: 1
+        goal_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        text:
+          type: string
+          minLength: 1
+        occurred_on:
+          type: string
+          format: date
+        created_at:
+          type: string
+          format: date-time
+        task_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        revision:
+          type: integer
+          minimum: 1
+    Artifact:
+      type: object
+      required:
+      - ref
+      - sha256
+      - label
+      properties:
+        ref:
+          type: string
+          minLength: 1
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        label:
+          type: string
+          minLength: 1
+      additionalProperties: false
+    Evidence:
+      type: object
+      required:
+      - criterion
+      - result
+      - detail
+      - source_refs
+      properties:
+        criterion:
+          type: string
+          minLength: 1
+        result:
+          type: string
+          enum:
+          - passed
+          - failed
+          - unverified
+        detail:
+          type: string
+          minLength: 1
+        source_refs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+      additionalProperties: false
+    Delivery:
+      type: object
+      required:
+      - id
+      - version
+      - attempt_id
+      - plan_version
+      - summary
+      - artifacts
+      - evidence
+      properties:
+        id:
+          type: string
+          minLength: 1
+        version:
+          type: integer
+          minimum: 1
+        attempt_id:
+          type: string
+          minLength: 1
+        plan_version:
+          type: integer
+          minimum: 1
+        summary:
+          type: string
+          minLength: 1
+        artifacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Artifact'
+          minItems: 1
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/Evidence'
+          minItems: 1
+    WorkOrder:
+      type: object
+      required:
+      - id
+      - task_id
+      - plan_version
+      - status
+      - scheduled_at
+      - timezone
+      - task_revision
+      - policy
+      - delivery
+      - activity
+      properties:
+        id:
+          type: string
+          minLength: 1
+        task_id:
+          type: string
+          minLength: 1
+        plan_version:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum:
+          - draft
+          - scheduled
+          - running
+          - awaiting_review
+          - accepted
+          - rejected
+          - blocked
+          - failed
+        scheduled_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        timezone:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        task_revision:
+          type: integer
+          minimum: 1
+        policy:
+          anyOf:
+          - type: object
+            required:
+            - template
+            - execution_location
+            - input_refs
+            - allowed_tools
+            - acceptance
+            - max_seconds
+            - max_model_calls
+            - cost_limit
+            - late_window_seconds
+            properties:
+              template:
+                type: string
+                enum:
+                - development
+                - office
+              execution_location:
+                const: local
+              input_refs:
+                type: array
+                items:
+                  type: string
+                  minLength: 1
+                minItems: 1
+              allowed_tools:
+                type: array
+                items:
+                  type: string
+                  minLength: 1
+              acceptance:
+                type: string
+                minLength: 1
+              max_seconds:
+                type: integer
+                minimum: 1
+              max_model_calls:
+                type: integer
+                minimum: 1
+              cost_limit:
+                type: object
+                required:
+                - currency
+                - minor_units
+                properties:
+                  currency:
+                    type: string
+                    pattern: ^[A-Z]{3}$
+                  minor_units:
+                    type: integer
+                    minimum: 0
+                additionalProperties: false
+              late_window_seconds:
+                type: integer
+                minimum: 0
+            additionalProperties: false
+          - type: 'null'
+        delivery:
+          anyOf:
+          - $ref: '#/components/schemas/Delivery'
+          - type: 'null'
+        activity:
+          type: array
+          items:
+            type: object
+            required:
+            - at
+            - message
+            properties:
+              at:
+                type: string
+                format: date-time
+              message:
+                type: string
+                minLength: 1
+            additionalProperties: false
+    AgendaTask:
+      type: object
+      required:
+      - task
+      - order_status
+      - local_start
+      properties:
+        task:
+          $ref: '#/components/schemas/Task'
+        order_status:
+          anyOf:
+          - type: string
+            enum:
+            - draft
+            - scheduled
+            - running
+            - awaiting_review
+            - accepted
+            - rejected
+            - blocked
+            - failed
+          - type: 'null'
+        local_start:
+          anyOf:
+          - type: string
+            pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+          - type: 'null'
+    ActionResult:
+      type: object
+      required:
+      - action
+      - id
+      - href
+      properties:
+        action:
+          type: string
+          minLength: 1
+        id:
+          type: string
+          minLength: 1
+        href:
+          type: string
+          minLength: 1
+        goal_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        planned_for:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+        occurred_on:
+          type: string
+          format: date
+        related_record_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+    RunReceipt:
+      type: object
+      required:
+      - run_id
+      - status
+      - status_url
+      properties:
+        run_id:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+          - queued
+          - planning
+          - needs_input
+          - needs_approval
+          - applying
+          - succeeded
+          - ignored
+          - rejected
+          - cancelled
+          - failed
+        status_url:
+          type: string
+          minLength: 1
+    Run:
+      type: object
+      required:
+      - run_id
+      - status
+      - results
+      properties:
+        run_id:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+          - queued
+          - planning
+          - needs_input
+          - needs_approval
+          - applying
+          - succeeded
+          - ignored
+          - rejected
+          - cancelled
+          - failed
+        plan_version:
+          type: integer
+          minimum: 1
+        rule_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        reason:
+          type: string
+          minLength: 1
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActionResult'
+        proposals:
+          type: array
+          items:
+            type: object
+            required:
+            - action
+            - parameters
+            - reason
+            properties:
+              action:
+                type: string
+                minLength: 1
+              parameters:
+                type: object
+              reason:
+                type: string
+                minLength: 1
+            additionalProperties: false
+    Review:
+      type: object
+      required:
+      - id
+      - period
+      - start
+      - timezone
+      - revision
+      - original_count
+      - done_by_period_end
+      - completed_in_period
+      - draft
+      - final_text
+      - source_ids
+      properties:
+        id:
+          type: string
+          minLength: 1
+        period:
+          type: string
+          enum:
+          - week
+          - month
+        start:
+          type: string
+          format: date
+        timezone:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 1
+        original_count:
+          type: integer
+          minimum: 0
+        done_by_period_end:
+          type: integer
+          minimum: 0
+        completed_in_period:
+          type: integer
+          minimum: 0
+        draft:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        final_text:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        source_ids:
+          type: array
+          items:
+            type: string
+            minLength: 1
+    Change:
+      type: object
+      required:
+      - change_id
+      - kind
+      - entity_id
+      - revision
+      - run_id
+      properties:
+        change_id:
+          type: string
+          minLength: 1
+        kind:
+          type: string
+          minLength: 1
+        entity_id:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 1
+        run_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+    ModelConnection:
+      type: object
+      required:
+      - id
+      - base_url
+      - model_id
+      - has_key
+      - revision
+      properties:
+        id:
+          type: string
+          minLength: 1
+        base_url:
+          type: string
+          format: uri
+        model_id:
+          type: string
+          minLength: 1
+        has_key:
+          type: boolean
+        revision:
+          type: integer
+          minimum: 1
+    Capabilities:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required:
+            - action
+            - version
+            - input_schema
+            - output_schema
+            - risk
+            properties:
+              action:
+                type: string
+                minLength: 1
+              version:
+                type: integer
+                minimum: 1
+              input_schema:
+                type: object
+              output_schema:
+                type: object
+              risk:
+                type: string
+                minLength: 1
+            additionalProperties: false
+      additionalProperties: false
+    Goals:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Goal'
+        next_cursor:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+    Agenda:
+      type: object
+      required:
+      - tasks
+      - records
+      properties:
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgendaTask'
+        records:
+          type: array
+          items:
+            $ref: '#/components/schemas/Record'
+    Tasks:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Task'
+        next_cursor:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+    DecisionReceipt:
+      type: object
+      required:
+      - task_id
+      - task_revision
+      - order_status
+      - record_id
+      properties:
+        task_id:
+          type: string
+          minLength: 1
+        task_revision:
+          type: integer
+          minimum: 1
+        order_status:
+          type: string
+          enum:
+          - accepted
+          - rejected
+        record_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+      additionalProperties: false
+    ChangePage:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Change'
+        next_cursor:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+    Snapshot:
+      type: object
+      required:
+      - items
+      - next_cursor
+      - changes_cursor
+      properties:
+        items:
+          type: array
+          items:
+            oneOf:
+            - $ref: '#/components/schemas/Task'
+            - $ref: '#/components/schemas/Record'
+            - $ref: '#/components/schemas/Goal'
+        next_cursor:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        changes_cursor:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+    ConnectionCheck:
+      type: object
+      required:
+      - status
+      - detail
+      properties:
+        status:
+          type: string
+          enum:
+          - ready
+          - auth_failed
+          - unsupported
+          - unreachable
+          - budget_exhausted
+        detail:
+          type: string
+          minLength: 1
+      additionalProperties: false
+    ModelConnections:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelConnection'
+        next_cursor:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+    Records:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Record'
+        next_cursor:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+    Pairing:
+      type: object
+      required:
+      - connector_id
+      - token
+      - revision
+      properties:
+        connector_id:
+          type: string
+          minLength: 1
+        token:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+    Revocation:
+      type: object
+      required:
+      - connector_id
+      - revision
+      - revoked_at
+      properties:
+        connector_id:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 1
+        revoked_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+    EventRule:
+      type: object
+      required:
+      - id
+      - revision
+      - connector_id
+      - event_type
+      - conditions
+      - goal_id
+      - template
+      - enabled
+      properties:
+        id:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 1
+        connector_id:
+          type: string
+          minLength: 1
+        event_type:
+          type: string
+          minLength: 1
+        conditions:
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - equals
+            properties:
+              field:
+                type: string
+                minLength: 1
+              equals:
+                type:
+                - string
+                - integer
+                - boolean
+            additionalProperties: false
+        goal_id:
+          type: string
+          minLength: 1
+        template:
+          type: string
+          enum:
+          - interview_pass_record_and_task
+        enabled:
+          type: boolean
+    ImportPreview:
+      type: object
+      required:
+      - id
+      - revision
+      - fingerprint
+      - counts
+      - warnings
+      - conflicting_refs
+      - candidate_refs
+      properties:
+        id:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          minimum: 1
+        fingerprint:
+          type: string
+          minLength: 1
+        counts:
+          type: object
+          required:
+          - goals
+          - tasks
+          - records
+          - reviews
+          properties:
+            goals:
+              type: integer
+              minimum: 0
+            tasks:
+              type: integer
+              minimum: 0
+            records:
+              type: integer
+              minimum: 0
+            reviews:
+              type: integer
+              minimum: 0
+          additionalProperties: false
+        warnings:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        conflicting_refs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        candidate_refs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+      additionalProperties: false
+    ImportReceipt:
+      type: object
+      required:
+      - batch_id
+      - created
+      - skipped
+      - warnings
+      properties:
+        batch_id:
+          type: string
+          minLength: 1
+        created:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+        warnings:
+          type: array
+          items:
+            type: string
+            minLength: 1
+      additionalProperties: false
+    Backup:
+      type: object
+      required:
+      - backup_ref
+      - schema_version
+      - sha256
+      properties:
+        backup_ref:
+          type: string
+          minLength: 1
+        schema_version:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+          minLength: 1
+      additionalProperties: false

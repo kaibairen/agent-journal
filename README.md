@@ -4,12 +4,20 @@
 [阅读完整产品需求文档（PRD）](./docs/PRD-agent-journal.md) · [完整交互 Demo（工作台）](./demo/workbench/) · [微信、QQ 与飞书提醒调研](./docs/research/im-channels.md)。首版设计仅使用用户配置的模型 API。当前浏览器演示不含后台执行器或真实 IM 接入。
 
 
+### 正式版开发从哪里开始
+
+[开发计划](./docs/development-plan.md)列出各阶段的依赖、第一批接口和验收证据。当前完成的是设计稿和交互 Demo，下面的本机服务尚未实现。
+
+先读[我来做：个人待办的一周](./docs/design/personal-tasks.md)与[交给智能体：执行与验收](./docs/design/agent-runtime.md)，再看两者共用的[工作台设计](./docs/design/README.md)。接口联调以 [OpenAPI 3.1](./docs/api/openapi.yaml) 与[请求示例](./docs/api/README.md)为准；发布证据对照[个人待办验收与 PRD 映射](./docs/design/acceptance.md)。这些是待实现契约，不表示已有可调用的后台。
+
 ### 目录结构
 
 ```
 ├── AGENTS.md          # 开发规范（验收用例、缓存收尾约定）
 ├── docs/
 │   ├── PRD-agent-journal.md   # 产品需求文档
+│   ├── design/                # 工程设计与发布验收
+│   ├── api/                   # HTTP 契约与联调示例
 │   └── research/              # IM 渠道、Multica 调研
 ├── demo/
 │   ├── workbench/     # 工作台交互 Demo（已审核基线）
