@@ -39,6 +39,8 @@
 
 ### 适配器接口
 
+接口形状参照 Multica 的实现验证过的形态（`tmp/multica-full/server/pkg/agent/agent.go`：全部 20 家 CLI 共用一个 `Backend.Execute → Session` 接口，差异关在各自适配器内部）：
+
 ```text
 interface AgentRuntime {
   probe(): RuntimeInfo            // 是否安装、版本、鉴权状态（可用/需登录/未知）
@@ -47,7 +49,8 @@ interface AgentRuntime {
 
 interface InvokeSpec {
   workdir: string                 // worktree 路径
-  prompt: string                  // 由验收标准、输入说明、约束模板化生成
+  briefFile: string               // 任务简报在工作区内的相对路径（见 Part 2「简报双层投递」）
+  prompt: string                  // 简短的本轮指令，经 stdin 传入（见下）
   sessionRef: string | null       // 续跑引用（本期不使用，预留）
   outputLog: string               // 服务侧落盘的原始输出路径
   env: Record<string, string>     // 最小环境：不含本人 shell 的无关变量
@@ -57,7 +60,7 @@ interface InvokeSpec {
 interface RunningHandle {
   pid: number
   events(): AsyncIterable<RuntimeEvent>  // 里程碑级：started/progress/finished/failed
-  terminate(): Promise<void>             // 进程树回收
+  terminate(): Promise<CleanupResult>    // 进程树回收，返回清理确认
 }
 ```
 
@@ -65,8 +68,10 @@ interface RunningHandle {
 
 - **服务不解析 CLI 的内部思维链**，只提取里程碑级事件（开始/进度心跳/完成/失败）与最终结果文本（用作 delivery 摘要的输入）。遵守 agent-runtime.md「不存内部思维链」。
 - 原始输出**完整落盘**到任务目录（`output/`），既是证据也是解析失败时的排查依据；落盘文件不进 delivery 正文，只以引用形式存在。
-- prompt 模板化生成，包含：任务标题、验收标准逐条、输入引用说明、约束（不许提交 git、不许访问 worktree 之外路径、完成时逐条汇报验收标准自检结果）。模板版本化，存库以便复核。
+- **prompt 经 stdin 传入，不走命令行参数**（Multica 对 qwen 的实测做法，`pkg/agent/qwen.go`）：避开 argv 长度限制与 shell 转义问题。各 CLI 的 print 模式大多支持 stdin 读入 prompt，S1 刺探逐一验证；若某家只支持参数传入，则适配器内部用数组式 spawn（不经 shell）传入并记录该差异。
+- **不支持 custom_args**。Multica 为此维护了一份近 20 个 flag 的黑名单（`-p`/`-o`/`-m`/`--yolo`/`--approval-mode` 等）防止用户覆盖 prompt 通道与权限模式——我们 M1 直接不开放自定义参数，天然免疫；将来开放时必须实现同等防护。
 - 环境变量最小化：PATH、HOME、TMPDIR（任务私有临时目录）、CLI 必需的鉴权变量引用。**不继承**本人 shell 的任意环境。
+- stderr 单独捕获定长尾部（如 8 KiB），进入活动簿前经脱敏（Multica 在 stderr 中观察到过 auth 诊断信息）。
 
 ### 失败分类与映射
 
@@ -78,6 +83,19 @@ interface RunningHandle {
 | 进程退出码非零 | `failed`，stderr 摘要入活动簿 |
 | 退出码零但输出不可解析 | `awaiting_review` 但证据标 `unverified`，摘要注明「结果解析失败，请人工核对 worktree 产物」 |
 | 服务重启后进程不存在且无落盘终态 | `待核对`（UI 展示，非新状态枚举）：本人确认后手动标记 failed 或重新排期——**不自动启动替身** |
+
+### 参考实现
+
+本部分机制以 Multica 开源实现为对照（完整源码已克隆至 `tmp/multica-full/server/`，项目缓存，开发完成后清理）：
+
+- 统一适配器抽象：`pkg/agent/agent.go`（`Backend.Execute → Session`，20 家 CLI 一个接口）；
+- 简报文件逐家映射与非破坏注入：`internal/daemon/execenv/runtime_config.go`；
+- 每轮 prompt 模板：`internal/daemon/prompt.go`；
+- 进程组管理、温池、清理确认：`pkg/agent/codex_process.go`；
+- stdin prompt 与参数黑名单：`pkg/agent/qwen.go`；
+- 真实录制驱动解析：`pkg/agent/testdata/`。
+
+学其机制不抄其代码（Go → TypeScript 重写，且我们的协调面在单进程内，省去其跨进程架构的复杂度）。
 
 ## Part 2 · 工作区与基线
 
@@ -104,21 +122,46 @@ interface RunningHandle {
 - 产物 patch = 上述 diff 全量；超过 512 KiB 或含二进制时，patch 截断标注，另存「改动文件清单 + 每个文件的 sha256 + 大小」。
 - 验收后或终止后，worktree 保留至 delivery 决策落地；GC 策略：accepted/rejected/failed 后保留 7 天供复查，之后 `git worktree remove` 并压缩归档 output。裸仓缓存保留。
 
-### prompt 生成模板
+### 简报双层投递（替代单一 prompt 模板）
 
-模板版本化存库（`prompt_template_version`），首次实现内容大纲：
+此机制取代原「单一 prompt 模板」方案，来自 Multica 源码验证过的做法（`server/internal/daemon/execenv/runtime_config.go` + `prompt.go`）：
+
+**持久层——任务简报文件写入 worktree**，使用各 CLI 原生会读取的文件名：
+
+| runtime | 简报文件 |
+|---|---|
+| codex / cursor-agent / 多数 CLI | `AGENTS.md` |
+| qwen 系（将来接入时） | `QWEN.md` |
+| doubao | S1 刺探确认其原生上下文文件名，未确认前用 `AGENTS.md` |
+
+内容大纲（模板版本化存库 `prompt_template_version`）：
 
 ```text
-你在一个 git 仓库的隔离工作副本中工作，路径即当前目录。
+你在一个 git 仓库的隔离工作副本中工作。
 任务：<task.title>
 验收标准（逐条自检并在最终汇报中说明每条结果）：
 <acceptance 逐条>
 约束：
 - 只允许修改当前目录内的文件；不要访问或修改其他路径。
 - 不要执行 git commit/push/checkout/reset 等修改仓库历史的命令。
-- 不要访问网络以外的凭据，不要读取 SSH key、浏览器数据等隐私文件。
+- 不要读取 SSH key、浏览器数据等隐私文件。
 - 完成后输出最终汇报：每条验收标准的结果（通过/未通过/无法验证）+ 改动概述。
 ```
+
+**关键写入规则——标记块注入，绝不覆盖用户已有内容**（Multica 曾因无脑覆盖用户仓库的 CLAUDE.md 出过事故 MUL-2753，修复后机制如下，我们直接采用）：
+
+- 文件不存在 → 创建，内容仅为标记块；
+- 文件已存在（含仓库自带的 AGENTS.md）→ 在原内容后**追加** `<!-- journal-runtime-managed:start -->` … `<!-- journal-runtime-managed:end -->` 标记块；
+- 任务结束清理时按标记块精确移除，恢复原文字节；文件原本不存在则删除整文件；
+- 重复执行同一 worktree（重启接管等）时替换标记块内容而非追加，文件不无限增长。
+
+**每轮层——stdin 短 prompt**，只携带本轮指令与简报文件位置：
+
+```text
+阅读当前目录下的 <briefFile> 并完成其中描述的任务。退出前必须按验收标准逐条汇报。
+```
+
+分层理由：简报文件在续跑、接管、人工复查时都可复读；stdin prompt 保持简短，避免长文本在进程通道间传递的损耗差异。
 
 ## Part 3 · 调度与认领
 
@@ -163,7 +206,12 @@ commit 后才执行：
 | idle watchdog | 无新输出 10 分钟（首版固定值） | 杀进程树，标 failed |
 | 启动握手 | spawn 后 30 秒无任何输出 | 不杀（可能是模型排队），只记录里程碑；由 idle 层覆盖 |
 
-进程树回收：spawn 时独立进程组，terminate 先 SIGTERM 后 5 秒 SIGKILL，回收整组。
+进程树回收（吸收 Multica #4520 事故教训：只杀直接子进程会让 CLI 拉起的孙进程泄漏）：
+
+- spawn 时置独立进程组（Node：`detached: true`），terminate 时**向整个进程组**发信号，先 SIGTERM、5 秒后 SIGKILL；
+- 回收等待加上界（WaitDelay 语义）：孙子进程握着管道不放手时，`wait` 不得无限挂起，超时按已终止结算并记录 `cleanup_incomplete` 证据；
+- **清理确认是结果的一部分**：attempt 终态落库前必须拿到进程组退出确认；拿不到的标 `cleanup_incomplete` 并在验收 UI 明示「可能有残留进程」，不静默略过；
+- spawn 失败或进程组创建失败：attempt 直接 failed，不留半启动状态。
 
 ## Part 4 · 交付与验收
 
@@ -253,6 +301,7 @@ intent_runs: queued → planning → needs_approval → applying → succeeded
 
 - **假模型服务**：`tests/fakes/model-server.mjs`——可编程响应序列（正常工具调用/401/超时/畸形 JSON/超预算循环），记录收到的请求体供断言。
 - **假 agent CLI**：`tests/fakes/fake-agent-cli.mjs`——可执行脚本，按环境变量脚本化：输出文本、运行时长、退出码、是否在 worktree 写文件。服务探测时以 PATH 注入。
+- **真实输出录制**（Multica 方法论：事件解析对照真实捕获而非猜测，其实现以 `testdata/qwen-code-0.20.0-stream-json.jsonl` 录制为依据）：S1 刺探时把三家 CLI 的**真实 stdout/stderr 原始流**存进 `tests/fixtures/cli-captures/<runtime>/`（成功/失败/长任务各至少一份），适配器的解析器单测直接回放这些录制。CLI 升级导致输出格式漂移时，补录新 fixture 而非修改解析器猜兼容。
 - **可控时钟**：现有 clock 注入延伸到调度 tick。
 
 ### 验收映射（摘关键项）
@@ -281,7 +330,7 @@ intent_runs: queued → planning → needs_approval → applying → succeeded
 
 | 切片 | 内容 | 可演示出口 | 依赖 |
 |---|---|---|---|
-| S1 环境刺探 | 安装/修复 codex CLI；实测 `codex exec` 非交互、sandbox 写边界、JSONL 输出、会话续跑；同等探 cursor-agent、doubao。**产出实测报告回填 Part 1 表格** | 一份三 CLI 能力实测报告（文档更新 commit） | 无；需要你扫码登录 doubao / 确认 codex 安装意愿 |
+| S1 环境刺探 | 安装/修复 codex CLI；实测 `codex exec` 非交互、sandbox 写边界、JSONL 输出、stdin prompt 支持、会话续跑；同等探 cursor-agent、doubao（含各自原生上下文文件名）。**产出实测报告回填 Part 1 表格**，同时录制真实输出存入 `tests/fixtures/cli-captures/`；探查 macOS 进程组信号可靠性 | 一份三 CLI 能力实测报告 + 输出录制 fixtures（文档更新 commit） | 无；需要你扫码登录 doubao / 确认 codex 安装意愿 |
 | S2 migration v2 + runtime probe | 新表、runtime 探测接口、设置页 runtime 状态展示 | 设置页可见三家 CLI 探测结果 | S1 |
 | S3 M1a 核心 | 模型连接+Keychain、submitIntent/run 状态机、假模型全绿 | 假模型下意图预览全链路 | S2 |
 | S4 M1a UI + 真机联调 | 意图输入框、预览卡、设置页；真实端点验收（A10） | 真实模型跑通 30 条样例 | S3 + 你提供端点与 Key |
