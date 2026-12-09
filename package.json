@@ -1,0 +1,25 @@
+{
+  "name": "agent-journal",
+  "version": "0.1.0",
+  "private": true,
+  "description": "日程手记：本地优先的个人工作台（M0 个人闭环）",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node apps/local/src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "node --test --test-force-exit \"apps/**/*.test.ts\" \"packages/**/*.test.ts\" \"tests/integration/**/*.test.ts\"",
+    "test:e2e": "node tests/app.e2e.mjs && node tests/workbench.e2e.mjs",
+    "check": "npm run typecheck && npm run lint && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.11",
+    "eslint": "10.15.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
+  }
+}
