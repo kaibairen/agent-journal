@@ -13,14 +13,16 @@ Multica 的[官方架构](https://github.com/multica-ai/multica/blob/9b1ab4f9eed
 | `apps/web` | 时间导航、组合筛选、日程投影、表单、详情、API client | 不能直接读 SQLite、拿模型 Key 或启动进程 |
 | `packages/contracts` | 从 OpenAPI 派生传输类型、运行时 schema、稳定错误码 | 不导入 UI、ORM、工具 SDK；领域实体不直接序列化 |
 | `apps/local` | HTTP/配对、应用命令、纯领域规则、SQLite 仓储、调度、模型适配器 | 领域规则不反向依赖 HTTP；事务中不等待网络 |
-| agent CLI 子进程（原 `apps/worker` 设想，已修订¹） | 在 git worktree 中执行开发委托，上交版本化证据 | 无数据库、本人会话、连接器令牌或批准能力；鉴权由 CLI 自管，服务不保管不转发 |
+| agent CLI 子进程（原 `apps/worker` 设想，已修订¹） | 在 git worktree 中执行开发委托，上交版本化证据——一期唯一 runtime 为 DSH | 无数据库、本人会话、连接器令牌或批准能力；鉴权由 CLI profile 自管，服务不保管不转发 |
 
 ¹ **进程拓扑修订（M1 设计）**：早期设想独立的 `apps/worker` 进程与能力票据协议。采用「唤起本机 coding agent CLI」后，CLI 子进程天然承担隔离执行单元角色，服务直接派生并约束它，不再单独实现 worker 协议。认领、票据语义、证据与验收边界不变，详见 [agent-m1.md](agent-m1.md)。
+
+² **agent core 定位（2026-12-10 定稿）**：本产品不建自有模型推理循环。agent core = 持久化执行内核（Temporal 参照：attempt 即 activity、计划版本化、事件溯源持久化）+ 能力注册表（M2 起步，见 [atomic-capabilities.md](atomic-capabilities.md)）+ 验证层（三层完成判别）。模型智能全部外包给 CLI runtime；系统价值沉淀在执行可靠性、能力复用性与结果真实性，不依赖任何一家模型厂商。详见 [product-definition.md](product-definition.md)。
 
 ```text
 浏览器 ──本人会话──┐
 本机连接器 ─令牌───┼→ 本机服务 → 命令/授权 → SQLite（领域事实 + 回执 + 变更）
-                  │       ├→ 模型适配器 → 用户确认的模型地址
+                  │       ├→ （意图解析亦经 DSH，无独立模型适配器²）
                   │       └→ 定时认领 → agent CLI 子进程（git worktree 内）→ 暂存产物
                   └─────────── 单次交付票据 ←───────┘
 ```

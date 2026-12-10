@@ -560,8 +560,10 @@ paths:
                     type: string
                     minLength: 1
                 acceptance:
-                  type: string
-                  minLength: 1
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/AcceptanceCriterion'
+                  minItems: 1
                 max_seconds:
                   type: integer
                   minimum: 1
@@ -598,7 +600,10 @@ paths:
                   allowed_tools:
                   - workspace.edit
                   - check.export
-                  acceptance: 空表仍输出表头，附回归结果
+                  acceptance:
+                  - criterion: 空表仍输出表头
+                    verification_command: npm test -- --grep export
+                  - criterion: 回归结果附在汇报中
                   max_seconds: 900
                   max_model_calls: 3
                   cost_limit:
@@ -759,6 +764,190 @@ paths:
                     task_revision: 3
                     order_status: accepted
                     record_id: rec_accept1
+        default:
+          $ref: '#/components/responses/Failure'
+  /artifacts/{sha256}:
+    parameters:
+    - name: sha256
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[a-f0-9]{64}$
+    get:
+      operationId: readArtifact
+      summary: 按内容寻址读取产物（diff patch、输出尾部等）
+      description: owner-session 只读端点。内容寻址即授权边界——不接受任意路径，只能读已登记的 artifact。验收 UI 渲染 diff 依赖此端点。
+      security:
+      - OwnerSession: []
+      responses:
+        '200':
+          description: 产物内容
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - sha256
+                - kind
+                - size
+                - content
+                properties:
+                  sha256:
+                    type: string
+                    pattern: ^[a-f0-9]{64}$
+                  kind:
+                    type: string
+                    enum:
+                    - patch
+                    - filelist
+                    - log
+                    - verification_output
+                  size:
+                    type: integer
+                    minimum: 0
+                  content:
+                    type: string
+                    description: UTF-8 文本内容。产物均为文本类；超阈值截断时在元数据中标注。
+                additionalProperties: false
+        default:
+          $ref: '#/components/responses/Failure'
+  /agent-runtimes:
+    get:
+      operationId: listAgentRuntimes
+      summary: 列出本机 agent runtime 探测结果
+      description: 设置页与批准表单依赖。probe_status 四态见 AgentRuntime；unavailable 为瞬时态不代表 runtime 损坏。
+      security:
+      - OwnerSession: []
+      responses:
+        '200':
+          description: runtime 列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - runtimes
+                properties:
+                  runtimes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AgentRuntime'
+                additionalProperties: false
+        default:
+          $ref: '#/components/responses/Failure'
+  /attempts/{id}/resolve:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      operationId: resolveAttempt
+      summary: 本人裁定「待核对」attempt 的终态
+      description: 服务重启对账后无法确认存活的 attempt 进入待核对；本人查看后手动裁定。本期只有 failed 一种裁定；不自动启动替身。
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - resolution
+              properties:
+                resolution:
+                  type: string
+                  enum:
+                  - failed
+              additionalProperties: false
+            examples:
+              resolve:
+                value:
+                  resolution: failed
+      responses:
+        '200':
+          description: 裁定后的 attempt 状态
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                - status
+                properties:
+                  id:
+                    type: string
+                    minLength: 1
+                  status:
+                    type: string
+                    enum:
+                    - failed
+                additionalProperties: false
+        default:
+          $ref: '#/components/responses/Failure'
+  /workspaces:
+    get:
+      operationId: listWorkspaces
+      summary: 列出已登记的 workspace
+      security:
+      - OwnerSession: []
+      responses:
+        '200':
+          description: workspace 列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - workspaces
+                properties:
+                  workspaces:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Workspace'
+                additionalProperties: false
+        default:
+          $ref: '#/components/responses/Failure'
+    post:
+      operationId: registerWorkspace
+      summary: 登记一个本机 git 仓库为 workspace
+      description: 服务端验证路径存在、是 git 仓库后登记 realpath；非 git 目录拒绝（422）。重复登记同一路径返回已有项（幂等）。
+      security:
+      - OwnerSession: []
+        CsrfToken: []
+      parameters:
+      - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - path
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                path:
+                  type: string
+                  minLength: 1
+              additionalProperties: false
+            examples:
+              register:
+                value:
+                  name: 导出服务
+                  path: /Users/me/projects/export-service
+      responses:
+        '200':
+          description: 登记完成的 workspace
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workspace'
         default:
           $ref: '#/components/responses/Failure'
   /events:
@@ -1854,6 +2043,116 @@ components:
         revision:
           type: integer
           minimum: 1
+    AcceptanceCriterion:
+      type: object
+      required:
+      - criterion
+      properties:
+        criterion:
+          type: string
+          minLength: 1
+          description: 验收标准的自然语言描述。
+        verification_command:
+          type: string
+          minLength: 1
+          description: 可选机器验证命令。写进批准计划并冻结在 plan 版本内，agent 不可改写；CLI 退出后由服务亲自在 worktree 内执行。仅覆盖机器可判部分，不代替本人验收。
+      additionalProperties: false
+    VerificationRun:
+      type: object
+      required:
+      - criterion
+      - command
+      - exit_code
+      - duration_ms
+      - executed_at
+      properties:
+        criterion:
+          type: string
+          minLength: 1
+        command:
+          type: string
+          minLength: 1
+          description: 实际执行的命令原文，来自冻结的计划版本。
+        exit_code:
+          type: integer
+          description: 进程退出码；执行器自身故障（命令未能启动）以 -1 表示并在 delivery evidence 注明，不伪造命令结果。
+        duration_ms:
+          type: integer
+          minimum: 0
+        output_ref:
+          type: string
+          description: 输出尾部（8 KiB）的 artifact sha256 引用；无输出时缺省。
+        executed_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+    AgentRuntime:
+      type: object
+      required:
+      - id
+      - kind
+      - binary_path
+      - profile
+      - probe_status
+      properties:
+        id:
+          type: string
+          minLength: 1
+        kind:
+          type: string
+          enum:
+          - dsh
+          description: 一期仅 dsh；枚举保留扩展位。
+        binary_path:
+          type: string
+          minLength: 1
+        profile:
+          type: string
+          minLength: 1
+        version:
+          type: string
+        protocol_version:
+          type: integer
+        probe_at:
+          type: string
+          format: date-time
+        probe_status:
+          type: string
+          enum:
+          - ok
+          - missing
+          - incompatible
+          - unavailable
+          description: 四态分级。只有 missing 允许引导修复；unavailable 为瞬时态，系统不做任何自动动作。
+        probe_detail:
+          type: string
+          description: 脱敏的探测细节。
+      additionalProperties: false
+    Workspace:
+      type: object
+      required:
+      - id
+      - name
+      - path
+      - registered_at
+      - archived
+      properties:
+        id:
+          type: string
+          minLength: 1
+        name:
+          type: string
+          minLength: 1
+        path:
+          type: string
+          minLength: 1
+          description: realpath 解析后的绝对路径。
+        registered_at:
+          type: string
+          format: date-time
+        archived:
+          type: boolean
+      additionalProperties: false
     Artifact:
       type: object
       required:
@@ -1875,6 +2174,7 @@ components:
       type: object
       required:
       - criterion
+      - layer
       - result
       - detail
       - source_refs
@@ -1882,12 +2182,13 @@ components:
         criterion:
           type: string
           minLength: 1
-        result:
+        layer:
           type: string
           enum:
-          - passed
-          - failed
-          - unverified
+          - fact
+          - verification
+          - agent_report
+          description: 完成判别三层标注。fact=服务收割的物理事实；verification=服务亲自执行 verification_command 的结果；agent_report=agent 自述，仅供参考。
         detail:
           type: string
           minLength: 1
@@ -1907,6 +2208,7 @@ components:
       - summary
       - artifacts
       - evidence
+      - verification_report
       properties:
         id:
           type: string
@@ -1933,6 +2235,11 @@ components:
           items:
             $ref: '#/components/schemas/Evidence'
           minItems: 1
+        verification_report:
+          type: array
+          items:
+            $ref: '#/components/schemas/VerificationRun'
+          description: 服务亲自执行验证命令的报告。无 verification_command 时为空数组。
     WorkOrder:
       type: object
       required:
@@ -2013,8 +2320,10 @@ components:
                   type: string
                   minLength: 1
               acceptance:
-                type: string
-                minLength: 1
+                type: array
+                items:
+                  $ref: '#/components/schemas/AcceptanceCriterion'
+                minItems: 1
               max_seconds:
                 type: integer
                 minimum: 1

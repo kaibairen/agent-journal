@@ -12,6 +12,21 @@ M0 导入导出与正文的简化偏差：
 - `POST /v1/imports` 直接接受备份 JSON 正文（上限 8 MiB），不支持 `source_ref`（返回 `422 unsupported_source_ref`）；格式暂只接受 `journal-backup-v1`（`daily-todo-v3`、`fieldwork-demo-v4` 待实现）。
 - `POST /v1/imports/{id}/apply` 请求形状遵循正文：`expected_revision`、`fingerprint`、可选 `selected_refs`（格式 `goal:<id>`/`task:<id>`/`record:<id>`/`review:<id>`）。重复 apply 幂等返回原回执；ID 冲突与同周期回顾自然键冲突跳过不覆盖；悬空引用进入 warnings 并降级为空关联。
 
+## M1 契约扩展（2026-12-10 评审确认，尚未实现）
+
+为一期 agent 执行新增以下端点与字段：
+
+| 扩展 | 用途 |
+|---|---|
+| `GET /v1/agent-runtimes` | 列出本机 runtime 探测结果（四态：`ok`/`missing`/`incompatible`/`unavailable`）。一期仅 DSH（专用 `journal` profile）；`unavailable` 是瞬时态不代表损坏 |
+| `POST /v1/workspaces`、`GET /v1/workspaces` | 登记/列出本机 git 仓库 workspace；非 git 目录拒绝（422），重复登记幂等返回已有项 |
+| `GET /v1/artifacts/{sha256}` | 按内容寻址读取产物（patch/输出尾部等文本）。内容寻址即授权边界，不可读任意路径 |
+| `POST /v1/attempts/{id}/resolve` | 「待核对」attempt 的人工裁定，本期只有 `failed`；不自动启动替身 |
+| acceptance 结构化 | `scheduleWork` 与 `WorkOrder.policy` 的 `acceptance` 从字符串改为**数组**：`{"criterion": "...", "verification_command": "..."（可选）}` |
+| `Delivery.verification_report` | 服务亲自执行验证命令的报告（命令/退出码/耗时/输出 artifact 引用）；`Evidence` 增加 `layer` 字段（`fact`/`verification`/`agent_report` 三层标注） |
+
+**完成判别三层结构**：交付里 `layer=fact` 的证据是服务收割的物理事实（diff/文件清单）；`layer=verification` 来自服务亲自执行的 `verification_command`（冻结在批准的计划版本内，agent 不可改写）；`layer=agent_report` 是 agent 自述，仅供参考。判卷永远是本人——session 结束不等于完成，agent 自述不等于事实。
+
 ## 谁能调用什么
 
 - 本人：同源会话 Cookie，写操作还需 `X-CSRF-Token`。只读有相应会话即可。手动命令复用领域校验，不经过模型。
@@ -52,7 +67,7 @@ M0 导入导出与正文的简化偏差：
 `201` 返回 Task（例 `tsk_12`、`work_order_id=wo_12`）。先 `GET /v1/work-orders/wo_12` 读取草案版本；本人核对执行地点为本机、输入范围/工具和预算后，`POST /v1/work-orders/wo_12/schedule`：
 
 ```json
-{"plan_version":1,"scheduled_at":"2026-12-12T09:00:00+08:00","timezone":"Asia/Shanghai","template":"development","execution_location":"local","input_refs":["workspace:export@base1"],"allowed_tools":["workspace.edit","check.export"],"acceptance":"空表仍输出表头，附回归结果","max_seconds":900,"max_model_calls":3,"cost_limit":{"currency":"CNY","minor_units":500},"late_window_seconds":0}
+{"plan_version":1,"scheduled_at":"2026-12-12T09:00:00+08:00","timezone":"Asia/Shanghai","template":"development","execution_location":"local","input_refs":["workspace:export@base1"],"allowed_tools":["workspace.edit","check.export"],"acceptance":[{"criterion":"空表仍输出表头","verification_command":"npm test -- --grep export"},{"criterion":"回归结果附在汇报中"}],"max_seconds":900,"max_model_calls":3,"cost_limit":{"currency":"CNY","minor_units":500},"late_window_seconds":0}
 ```
 
 `200` 的 `plan_version=2` 才代表这版获准开工。08:50 改排 14:00 时提交完整新计划、当前版本和**新**幂等键；若 09:00 已认领返回 `409`，UI 重读，不声称已改期。若机器关机且迟到窗口为零，恢复时显示 blocked 而不是补跑。
@@ -62,13 +77,13 @@ M0 导入导出与正文的简化偏差：
 开发 worker `POST /v1/work-orders/wo_12/deliveries`（散列为示例）：
 
 ```json
-{"attempt_id":"att_1","plan_version":2,"summary":"空表保留列名","artifacts":[{"ref":"artifact:patch1","label":"基于 base1 的 diff","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"evidence":[{"criterion":"空表输出表头","result":"passed","detail":"空表回归通过","source_refs":["check:empty1"]}]}
+{"attempt_id":"att_1","plan_version":2,"summary":"空表保留列名","artifacts":[{"ref":"artifact:patch1","label":"基于 base1 的 diff","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"evidence":[{"criterion":"空表输出表头","layer":"verification","result":"passed","detail":"npm test -- --grep export 退出码 0","source_refs":["artifact:vr_out1"]},{"criterion":"回归结果附在汇报中","layer":"agent_report","result":"passed","detail":"agent 自述已附","source_refs":["check:empty1"]}],"verification_report":[{"criterion":"空表输出表头","command":"npm test -- --grep export","exit_code":0,"duration_ms":8320,"output_ref":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","executed_at":"2026-12-12T09:14:32+08:00"}]}
 ```
 
 另一份办公委托使用 `office` 模板，只授权 `materials.read` 和 `draft.write`。对应 worker 也用同一路径（工作单换为 `wo_report`），上交的是草稿而非发送回执：
 
 ```json
-{"attempt_id":"att_report","plan_version":2,"summary":"三份纪要已整理；预算数字待核实","artifacts":[{"ref":"artifact:report1","label":"周报草稿","sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}],"evidence":[{"criterion":"每项进展附出处","result":"passed","detail":"完成事项引自纪要第 2 段","source_refs":["material:m1#p2"]},{"criterion":"预算数字有来源","result":"unverified","detail":"原纪要未提供金额，未填数字","source_refs":[]}]}
+{"attempt_id":"att_report","plan_version":2,"summary":"三份纪要已整理；预算数字待核实","artifacts":[{"ref":"artifact:report1","label":"周报草稿","sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}],"evidence":[{"criterion":"每项进展附出处","layer":"agent_report","result":"passed","detail":"完成事项引自纪要第 2 段","source_refs":["material:m1#p2"]},{"criterion":"预算数字有来源","layer":"agent_report","result":"unverified","detail":"原纪要未提供金额，未填数字","source_refs":[]}],"verification_report":[]}
 ```
 
 `201` 返回 delivery ID 与版本。工作单为 `awaiting_review`，不是完成。本人读详情得到当前 `task_revision=2`，`POST /v1/deliveries/del_1/decision`：
