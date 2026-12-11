@@ -57,6 +57,24 @@ Multica 曾因把探测结果塌缩成布尔而出过事故：DSH 升级期间�
 | `incompatible` | 有应答但协议版本不匹配 | runtime 停用并提示升级/降级；委托 blocked |
 | `unavailable` | 超时/不可解析/执行失败 | **什么都不做**，保持上次状态，下轮再探；连续失败只在 UI 标注「探测异常」 |
 
+### CLI 路径发现链（Multica 验证过的层次，直接采用）
+
+DSH Desktop 从不把 `dsh` 装上 PATH（本机实测印证），GUI 启动的服务进程 `PATH` 里找不到它，登录 shell 的 rc 文件也不会知道这个路径。Multica 的应对是一条**有序发现链**（`agents_probe.go` / `config.go`），我们按相同优先级实现：
+
+```text
+1. 设置项显式覆盖（用户在设置页配置的绝对路径，最高优先级）
+2. PATH 查找（服务进程自身的 PATH）
+3. 登录 shell 的 PATH 兜底（macOS GUI 进程 PATH 与 shell 不同步）
+4. 知名安装位置候选清单：
+   - /Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh（本机实测 0.2.2 布局）
+   - ~/Applications/ 下同路径（用户级安装）
+   - 历史布局候选（Multica 记录过 DSH Desktop.app + app.asar.unpacked 内 bin.js 的旧布局——
+     应用名与内部结构随版本漂移，候选清单必须按版本演进维护）
+5. 全部未命中 → 如实报 missing，绝不猜测
+```
+
+纪律（Multica 注释里的原话精神）：知名路径是**便利而非契约**——只覆盖默认安装位置，装到别处的必须靠用户显式配置；候选文件**必须验证可执行位**才算数（避免把不可执行的残骸宣传为健康 runtime）；**最终是否能用由 `--probe` 的协议版本帧裁决**，路径形状不作为依据——这正好防御了上面观察到的布局漂移。
+
 操作纪律：
 
 1. **先查文件再启动进程**：profile 目录与 CLI 二进制存在性检查在前，`--probe` 在后——对残缺 profile 跑 probe 会挂起直到超时。
